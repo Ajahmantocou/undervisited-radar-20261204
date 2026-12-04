@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Undervisited Radar: rank the Roblox games most likely to pass 100k visits.
 
-Method (built from the kit's 12 public practice snapshots, whose outcomes the
-kit ships): for every eligible game (<25k visits) compute a small set of
-features from its 14 daily counts -- a robust Theil-Sen trend of log daily
-visits, robust recent level (medians, immune to one-day spikes), favourites
-share, session length, age, distance to the 100k target, a decaying-growth
-projection of the next 30 days, and launch-specific terms for games with
-only a few days of history -- then score them with a logistic model fitted
-on those practice snapshots. Games scoring above 0.25 are picked, strongest
-first, at most 10. A separate week-level check answers empty when the whole
-platform is drifting down (median trend of established games <= -0.0175 and
-almost no game trending up): those are the weeks where nothing breaks out,
-and any pick there scores 0.
+For every eligible game (<25k visits) compute 27 features from its 14 daily
+visit counts -- a robust Theil-Sen trend of log daily visits, robust recent
+levels (medians of the last 3/5/7 days, immune to one-day spikes), favourites
+share, average session length, age, distance to the 100k target, a decaying
+30-day growth projection, and launch-specific terms for games with only a
+few days of history -- then score them with a logistic model fitted on the
+kit's 12 public practice snapshots (whose outcomes the kit ships). Games
+scoring at least 0.25 are picked, strongest first, at most 10. A separate
+week-level check answers empty when the whole platform is drifting down
+(median trend of established games <= -0.0175 and almost no game trending
+up): those are the weeks where nothing breaks out, and any pick there
+scores 0.
 
 Pure standard library, deterministic, no network, no randomness.
 """
@@ -33,15 +33,18 @@ GATE_FRAC = 0.05
 def _med(a):
     return statistics.median(a)
 
+
 def game_feats(g):
-    d = g['daily_visits']
-    med3 = _med(d[-3:]); med5 = _med(d[-5:]); med7 = _med(d[-7:])
+    d = g["daily_visits"]
+    med3 = _med(d[-3:])
+    med5 = _med(d[-5:])
+    med7 = _med(d[-7:])
     pts = [(k, math.log(v)) for k, v in enumerate(d) if v > 0]
-    sl = []
+    slopes = []
     for i in range(len(pts)):
         for j in range(i + 1, len(pts)):
-            sl.append((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]))
-    ts = _med(sl) if sl else 0.0
+            slopes.append((pts[j][1] - pts[i][1]) / (pts[j][0] - pts[i][0]))
+    ts = _med(slopes) if slopes else 0.0
     if pts:
         b = _med([y - ts * x for x, y in pts])
         res = [y - (ts * x + b) for x, y in pts]
@@ -52,18 +55,25 @@ def game_feats(g):
     f3 = _med(nz[:3]) if nz else 1
     l3 = _med(nz[-3:]) if nz else 1
     rslope = math.log(max(l3, 1) / max(f3, 1)) / max(len(nz) - 1, 1)
-    fav = g['favorites'] / max(g['visits'], 1)
-    sess = g['avg_session_min']
-    logdays = math.log(max(g['days_since_release'], 1))
-    logvis = math.log(max(g['visits'], 1))
+    fav = g["favorites"] / max(g["visits"], 1)
+    sess = g["avg_session_min"]
+    logdays = math.log(max(g["days_since_release"], 1))
+    logvis = math.log(max(g["visits"], 1))
     spike = max(d) / max(med7, 1)
-    logmed3 = math.log(max(med3, 1)); logmed5 = math.log(max(med5, 1)); logmed7 = math.log(max(med7, 1))
-    # extra engineered features
-    v = g['visits']
-    rate = min(max(ts, 0.0), 0.25); lvl = med5
-    tot = float(v); cur = lvl
+    logmed3 = math.log(max(med3, 1))
+    logmed5 = math.log(max(med5, 1))
+    logmed7 = math.log(max(med7, 1))
+    # Engineered features: 30-day projection with decaying growth,
+    # required growth to reach 100k, and the margin between actual and
+    # required growth.
+    v = g["visits"]
+    rate = min(max(ts, 0.0), 0.25)
+    lvl = med5
+    tot = float(v)
+    cur = lvl
     for t in range(30):
-        cur *= math.exp(rate * (0.97 ** t)); tot += cur
+        cur *= math.exp(rate * (0.97 ** t))
+        tot += cur
     log_proj = math.log(max(tot, 1))
     need = max((100000 - v) / 30.0, 1.0)
     log_need_ratio = math.log(max(med3, 1) / need)
@@ -71,13 +81,18 @@ def game_feats(g):
         greq = 0.0
     else:
         lo, hi = 0.0, 1.0
+
         def ssum(gr):
-            if gr < 1e-9: return med3 * 30
+            if gr < 1e-9:
+                return med3 * 30
             return med3 * (math.exp(gr * 30) - 1) / (math.exp(gr) - 1)
+
         for _ in range(40):
             mid = (lo + hi) / 2
-            if ssum(mid) < 100000 - v: lo = mid
-            else: hi = mid
+            if ssum(mid) < 100000 - v:
+                lo = mid
+            else:
+                hi = mid
         greq = (lo + hi) / 2
     margin = ts - greq
     launch = 1.0 if len(nz) <= 4 else 0.0
@@ -90,6 +105,7 @@ def game_feats(g):
         ts * logmed5, ts * ts, ts * fav, logmed5 * fav, ts * logvis,
     ]
 
+
 def week_stats(games):
     est = []
     allts = []
@@ -97,7 +113,7 @@ def week_stats(games):
         f = game_feats(g)
         ts = f[3]
         allts.append(ts)
-        if g['visits'] >= 25000:
+        if g["visits"] >= 25000:
             est.append(ts)
     med_est = _med(est) if est else 0.0
     frac = sum(1 for t in allts if t > 0.1) / len(allts) if allts else 0.0
@@ -134,7 +150,9 @@ def main(argv):
         in_path, out_path = argv[1], argv[2]
     else:
         in_dir = "/input"
-        names = sorted(n for n in os.listdir(in_dir) if n.endswith(".in")) if os.path.isdir(in_dir) else []
+        names = sorted(
+            n for n in os.listdir(in_dir) if n.endswith(".in")
+        ) if os.path.isdir(in_dir) else []
         if not names:
             return 0
         in_path = os.path.join(in_dir, names[0])

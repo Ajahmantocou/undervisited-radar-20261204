@@ -43,3 +43,7 @@ snapshot; output deterministik (dua run byte-identik).
 Dibangun dari nol untuk bounty
 [Undervisited Radar](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
 di make.fun. Lisensi MIT.
+
+Catatan: program hanya memakai pustaka standar Python, tanpa jaringan
+dan tanpa angka acak — dua run pada snapshot yang sama selalu
+menghasilkan byte yang identik.
